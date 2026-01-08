@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>AES-128 CBC Block Visualizer</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.1.1/crypto-js.min.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<style>
+body {
+    font-family: Arial, sans-serif;
+    max-width: 1100px;
+    margin: 20px auto;
+    padding: 15px;
+}
+
+input, button {
+    width: 100%;
+    padding: 12px;
+    margin: 8px 0;
+    font-size: 16px;
+    border: 1px solid #ccc;
+    border-radius: 6px;
+}
+
+button {
+    cursor: pointer;
+    background: #007bff;
+    color: white;
+    font-weight: bold;
+    border: none;
+}
+
+button:hover {
+    opacity: 0.9;
+}
+
+/* Container untuk box */
+#result {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 15px;
+}
+
+.box {
+    flex: 1 1 100%;
+    background: #f9f9f9;
+    padding: 15px;
+    border-radius: 8px;
+}
+
+/* tablet/desktop */
+@media (min-width: 768px) {
+    .box {
+        flex: 1 1 calc(50% - 15px);
+    }
+}
+
+h3 {
+    margin-bottom: 6px;
+    font-size: 18px;
+}
+
+/* Table responsiveness */
+.table-wrap {
+    overflow-x: auto;
+}
+
+table {
+    width: 100%;
+    min-width: 460px;
+    border-collapse: collapse;
+    margin-top: 10px;
+}
+
+td, th {
+    padding: 8px;
+    border: 1px solid #ccc;
+    font-size: 14px;
+    text-align: left;
+}
+
+@media (max-width: 500px) {
+    td, th {
+        font-size: 12px;
+        padding: 6px;
+    }
+}
+</style>
+</head>
+<body>
+
+<h2>AES-128 CBC Block Visualizer + XOR</h2>
+
+<input type="text" id="user" placeholder="User (contoh: admin)">
+<input type="text" id="pass" placeholder="Password (contoh: admin123)">
+<input type="text" id="key" placeholder="Key 16 byte (contoh: 1234567890ABCDEF)" value="1234567890ABCDEF">
+<button onclick="runCBC()">Run CBC Visualization</button>
+
+<div id="result"></div>
+
+<script>
+
+function toHexBytes(str) {
+    return str.split('').map(c => ('0' + c.charCodeAt(0).toString(16)).slice(-2));
+}
+
+function padPKCS7(bytes) {
+    const pad = 16 - bytes.length;
+    return [...bytes, ...Array(pad).fill(pad)];
+}
+
+function xorBytes(a, b) {
+    return a.map((v, i) => (v ^ b[i]));
+}
+
+function arrToHex(arr) {
+    return arr.map(v => ('0' + v.toString(16)).slice(-2)).join(' ');
+}
+
+function runCBC() {
+    const user = document.getElementById("user").value;
+    const pass = document.getElementById("pass").value;
+    const keyStr = document.getElementById("key").value;
+
+    const plaintext = `${user}:${pass}`;
+
+    // encode plaintext into byte array
+    let bytes = toHexBytes(plaintext).map(x => parseInt(x, 16));
+
+    // PKCS#7 padding
+    const padded = padPKCS7(bytes);
+
+    // IV random
+    const iv = CryptoJS.lib.WordArray.random(16);
+    const ivArr = Array.from(CryptoJS.enc.Hex.stringify(iv).match(/.{2}/g), h => parseInt(h, 16));
+
+    // XOR (CBC block 1)
+    const xorResult = xorBytes(padded, ivArr);
+
+    // Convert to CryptoJS WordArray
+    const xorWord = CryptoJS.enc.Hex.parse(xorResult.map(v => ('0' + v.toString(16)).slice(-2)).join(''));
+    const key = CryptoJS.enc.Utf8.parse(keyStr);
+
+    // Encrypt XOR block
+    const cipher = CryptoJS.AES.encrypt(xorWord, key, {
+        iv: CryptoJS.enc.Hex.parse("00000000000000000000000000000000"), // dummy IV for block encrypt only
+        mode: CryptoJS.mode.ECB,
+        padding: CryptoJS.pad.NoPadding
+    });
+
+    const cipherHex = cipher.ciphertext.toString();
+
+    // decrypt block (manual CBC reverse)
+    const decryptedBlock = CryptoJS.AES.decrypt(
+        { ciphertext: CryptoJS.enc.Hex.parse(cipherHex) },
+        key,
+        { mode: CryptoJS.mode.ECB, padding: CryptoJS.pad.NoPadding }
+    );
+
+    const decArr = Array.from(CryptoJS.enc.Hex.stringify(decryptedBlock).match(/.{2}/g), h => parseInt(h, 16));
+    const recovered = xorBytes(decArr, ivArr);
+
+    const recoveredText = recovered.map(v => String.fromCharCode(v)).join('');
+
+    document.getElementById("result").innerHTML = `
+        <div class="box">
+            <h3>1. Plaintext</h3>
+            <table>
+                <tr><th>Text</th><td>${plaintext}</td></tr>
+                <tr><th>Hex</th><td>${arrToHex(bytes)}</td></tr>
+            </table>
+        </div>
+
+        <div class="box">
+            <h3>2. Padding (PKCS#7)</h3>
+            <table>
+                <tr><th>Padded Bytes</th><td>${arrToHex(padded)}</td></tr>
+            </table>
+        </div>
+
+        <div class="box">
+            <h3>3. IV (Initialization Vector)</h3>
+            <table>
+                <tr><th>IV (Hex)</th><td>${arrToHex(ivArr)}</td></tr>
+                <tr><th>IV (Base64)</th><td>${CryptoJS.enc.Base64.stringify(iv)}</td></tr>
+            </table>
+        </div>
+
+        <div class="box">
+            <h3>4. XOR Step (PT ⊕ IV)</h3>
+            <table>
+                <tr><th>XOR Result (Hex)</th><td>${arrToHex(xorResult)}</td></tr>
+            </table>
+        </div>
+
+        <div class="box">
+            <h3>5. AES Encrypt Block</h3>
+            <table>
+                <tr><th>Ciphertext (Hex)</th><td>${cipherHex}</td></tr>
+                <tr><th>Ciphertext (Base64)</th><td>${CryptoJS.enc.Base64.stringify(CryptoJS.enc.Hex.parse(cipherHex))}</td></tr>
+            </table>
+        </div>
+
+        <div class="box">
+            <h3>6. CBC Decryption Process (Visual)</h3>
+            <table>
+                <tr><th>Decrypt AES Block</th><td>${arrToHex(decArr)}</td></tr>
+                <tr><th>Decrypt Block ⊕ IV</th><td>${arrToHex(recovered)}</td></tr>
+                <tr><th>Recovered Text</th><td>${recoveredText.replace(/[\x00-\x1F]/g,'')}</td></tr>
+            </table>
+        </div>
+    `;
+}
+
+</script>
+
+</body>
+</html>
